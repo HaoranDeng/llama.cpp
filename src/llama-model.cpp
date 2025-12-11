@@ -628,6 +628,29 @@ void llama_model::load_hparams(llama_model_loader & ml) {
             {
                 ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, hparams.f_norm_rms_eps);
 
+                // Check if SWA is enabled in the model file
+                const bool found_swa = ml.get_key(LLM_KV_ATTENTION_SLIDING_WINDOW, hparams.n_swa, false);
+                if (found_swa && hparams.n_swa > 0) {
+                    // Enable SWA with standard type and pattern of 2 (similar to Gemma2)
+                    hparams.swa_type = LLAMA_SWA_TYPE_STANDARD;
+                    hparams.set_swa_pattern(2);
+                    LLAMA_LOG_INFO("%s: Sliding Window Attention enabled with window size %d\n", __func__, hparams.n_swa);
+                } else {
+                    // Check for environment variable to enable SWA
+                    const char* force_swa = std::getenv("LLAMA_FORCE_SWA");
+                    if (force_swa != nullptr) {
+                        int window_size = std::atoi(force_swa);
+                        if (window_size > 0) {
+                            hparams.swa_type = LLAMA_SWA_TYPE_STANDARD;
+                            hparams.n_swa = window_size;
+                            hparams.set_swa_pattern(2);
+                            LLAMA_LOG_INFO("%s: Sliding Window Attention ENABLED via environment variable with window size %d\n", 
+                                         __func__, hparams.n_swa);
+                        }
+                    }
+                    // Otherwise, SWA is disabled (n_swa remains 0)
+                }
+
                 if (hparams.n_expert == 8) {
                     switch (hparams.n_layer) {
                         case 32: type = LLM_TYPE_8x7B; break;
@@ -2511,6 +2534,9 @@ bool llama_model::load_tensors(llama_model_loader & ml) {
                         layer.wk = create_tensor(tn(LLM_TENSOR_ATTN_K,   "weight", i), {n_embd, n_embd_k_gqa}, 0);
                         layer.wv = create_tensor(tn(LLM_TENSOR_ATTN_V,   "weight", i), {n_embd, n_embd_v_gqa}, 0);
                         layer.wo = create_tensor(tn(LLM_TENSOR_ATTN_OUT, "weight", i), {n_embd_head_k * n_head, n_embd}, 0);
+
+                        // optional attention sinks for sliding window attention
+                        layer.attn_sinks = create_tensor(tn(LLM_TENSOR_ATTN_SINKS, "weight", i), {n_head}, TENSOR_NOT_REQUIRED);
 
                         // optional bias tensors
                         layer.bq = create_tensor(tn(LLM_TENSOR_ATTN_Q,   "bias", i), {n_embd},     TENSOR_NOT_REQUIRED);
@@ -6855,7 +6881,12 @@ ggml_cgraph * llama_model::build_graph(const llm_graph_params & params) const {
     switch (arch) {
         case LLM_ARCH_LLAMA:
             {
-                llm = std::make_unique<llm_build_llama>(*this, params);
+                // Use ISWA builder if SWA is enabled (for models with sliding window attention)
+                if (hparams.swa_type != LLAMA_SWA_TYPE_NONE) {
+                    llm = std::make_unique<llm_build_llama_iswa>(*this, params);
+                } else {
+                    llm = std::make_unique<llm_build_llama>(*this, params);
+                }
             } break;
         case LLM_ARCH_LLAMA4:
             {

@@ -187,6 +187,12 @@ uint32_t llama_hparams::n_layer_kv() const {
 bool llama_hparams::is_masked_swa(uint32_t n_swa, llama_swa_type swa_type, llama_pos p0, llama_pos p1) {
     assert(p0 >= 0 && p1 >= 0);
 
+    // Attention sink tokens: first 64 tokens are always visible (never masked)
+    constexpr llama_pos ATTENTION_SINK_SIZE = 64;
+    if (p0 < ATTENTION_SINK_SIZE) {
+        return false;
+    }
+
     switch (swa_type) {
         case LLAMA_SWA_TYPE_NONE:
             {

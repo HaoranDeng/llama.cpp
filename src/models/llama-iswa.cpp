@@ -92,7 +92,7 @@ llm_build_llama_iswa::llm_build_llama_iswa(const llama_model & model, const llm_
             }
             cur = build_attn(inp_attn,
                     model.layers[il].wo, model.layers[il].bo,
-                    Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, kq_scale, il);
+                    Qcur, Kcur, Vcur, nullptr, model.layers[il].attn_sinks, nullptr, kq_scale, il);
             cb(cur, "attn_out", il);
         }
         if (il == n_layer - 1 && inp_out_ids) {
